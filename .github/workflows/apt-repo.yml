@@ -1,0 +1,73 @@
+name: Publish apt repository
+
+# Adds a release's .deb to the signed apt repository on the gh-pages branch.
+# Called by release.yml; can also be run by hand (Actions → Publish apt repository → Run workflow)
+# to republish an existing release.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install apt-ftparchive
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils
+
+      - name: Download the release's .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "yt-dlp-studio_*_all.deb" --dir incoming
+
+      - name: Publish to the apt repository (gh-pages branch)
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::warning::Secret APT_GPG_PRIVATE_KEY is not set; skipping the apt repository."
+            exit 0
+          fi
+          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          export GPG_KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+
+          # The fixed-name copy (yt-dlp-studio_all.deb) has no version, so keep only versioned files.
+          rm -f incoming/yt-dlp-studio_all.deb
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$remote" gh-pages >/dev/null; then
+            git clone --quiet --depth 1 --branch gh-pages "$remote" site
+          else
+            git init --quiet -b gh-pages site && git -C site remote add origin "$remote"
+          fi
+
+          scripts/build_apt_repo.sh site incoming/*.deb
+
+          owner=${GITHUB_REPOSITORY%%/*}; name=${GITHUB_REPOSITORY#*/}
+          sed -e "s#@OWNER@#${owner,,}#g" -e "s#@REPO@#${GITHUB_REPOSITORY}#g" -e "s#@NAME@#${name}#g" \
+            packaging/site/index.html > site/index.html
+          touch site/.nojekyll
+
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit --quiet -m "apt: publish ${TAG}"
+          git push --quiet origin gh-pages
