@@ -1,0 +1,37 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: all amd64 arm64 armhf i386
+Codename: stable
+Date: Tue, 08 Dec 2026 00:41:27 +0000
+Label: yt-dlp Studio
+Origin: yt-dlp Studio
+Suite: stable
+MD5Sum:
+ aee2d1be74181741e237bcbae6334783             1103 Packages
+ eb883ef5e9b208e9170c025fabe86178              735 Packages.gz
+SHA1:
+ 8271704bf67b48ba7b4992fb16d9b4543a41c67d             1103 Packages
+ 3bcd8923a81f2e0f4bf01793468cf73d7e24d354              735 Packages.gz
+SHA256:
+ aee1c682ff91ddc9acad244c7668b7587c910282c7a9156d42c3631d9c533fe4             1103 Packages
+ 64ff4e86457ee246b1c8ce035e8830c28ee56f35276bb963504f50e6ebcb9a9d              735 Packages.gz
+SHA512:
+ 48c664c63ab0d4be86637c2997c7b849f976d9b0769ec3e47ac62224e26baaf9afbb5dc0308764b6101f7724972a5a0d294fead2d678b9ab3ea212016ec375aa             1103 Packages
+ c2d80d93cbfa8cd73c691997a9f1253ad0dff767b4c8f814a1a543d1e53c3bd32b051cb81cc0f7530189d2ce2d3e5c6450a3887242bb0a714184fa6977c13fad              735 Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEE9tOpAGnSX5s9UykOzPzVnUkD9RkFAmsXUjcACgkQzPzVnUkD
+9RkI9g//Y/XgcIQwah1x76azUyAt7qZt7WXmplW3o1g+H9Qtax3ngdY6+RgVdO8b
+tauDHjd2uHDq3qVO3wenpZqXhcS+sAOKCCcJ+Cx2VETwIxuyMWImD57+KWHX0YX3
+q1vN/TcRVlJU0H129VSFnkZaiMUjxZp2UOx2eteh0YvydHbNTAqggEf/K41d86tA
+368WZGbC2+v94UHNtlxpM3I+Ugp0DwOt2d+6wvt8zNUslw69pTDEMYlFHGpm7mN7
+kO8E7pUTKoCOrMiapf1r97si+8z5UgeJByyeGWyD1IcVTmhUzDWyyOxOKy7qQ3xt
+yz7J9OPKSM+hOiOspqNIlzeIora+lIIO5kQjK4fQDkRdrtuB3hBRG8cUb7mcmA6g
+t/5eFMSlRxWFzzjdGuSFBv9vRMcaHJzmRhNMdiRf1UcCnTCI9c3xZ7H90Vibfo8L
+CIewVFrQUYlzJV6yjq2rGiFOCku89kEwjlLAIF0Lx156GE05UsQ3ya7QsT4d7aEZ
+8+de8dTd0+N+/+MWl5A1xEWW9T1+PEfHbj3fq7WVY/P4Kca0drqRI3uSd5T9l+DF
+4mbA/UarDCY2/4ikNlBjuhjXyo+BdrHkhZy2zoC5gJJguhVW/lRgTWtUuhrUtBbf
+igxvrgBNGO9FUn5B/FVVEZZpmnc6jQ+htS3ntXM6+s/xh21Ih/Y=
+=784L
+-----END PGP SIGNATURE-----
