@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+rm -rf /usr/share/yt-dlp-studio/ytdlp_studio/__pycache__
+exit 0

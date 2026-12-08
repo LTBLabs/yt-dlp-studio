@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=yt-dlp Studio
+GenericName=Video Downloader
+Comment=Download video and audio from YouTube and thousands of other sites
+Exec=yt-dlp-studio
+Icon=yt-dlp-studio
+Terminal=false
+Categories=AudioVideo;
+Keywords=youtube;yt-dlp;ytdlp;video;audio;music;download;downloader;mp3;mp4;playlist;
+StartupNotify=true
+StartupWMClass=ytdlp-studio

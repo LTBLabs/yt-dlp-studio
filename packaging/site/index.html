@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yt-dlp Studio: install</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px;
+         background: #101217; color: #e8eaf0; }
+  a { color: #958aff; }
+  h1 { margin-bottom: 0; }
+  .sub { color: #8d95a8; margin-top: 4px; }
+  pre { background: #1c2028; border: 1px solid #2b313d; border-radius: 8px; padding: 14px; overflow-x: auto; }
+  code { font: 14px/1.5 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>yt-dlp Studio</h1>
+<p class="sub">A friendly desktop app for downloading video and audio with yt-dlp.
+  Source code and docs: <a href="https://github.com/@REPO@">github.com/@REPO@</a></p>
+
+<h2>Windows</h2>
+<p><a href="https://github.com/@REPO@/releases/latest/download/yt-dlp-Studio-Setup.exe">Download the installer</a>
+  and run it.</p>
+
+<h2>Ubuntu, Debian, Linux Mint, Zorin OS, Pop!_OS</h2>
+<p>Add the repository once. After that, your Software Updater keeps the app up to date.</p>
+<pre><code>sudo wget -qO /usr/share/keyrings/yt-dlp-studio.gpg https://@OWNER@.github.io/@NAME@/apt/yt-dlp-studio.gpg
+echo "deb [signed-by=/usr/share/keyrings/yt-dlp-studio.gpg] https://@OWNER@.github.io/@NAME@/apt ./" | sudo tee /etc/apt/sources.list.d/yt-dlp-studio.list
+sudo apt update &amp;&amp; sudo apt install yt-dlp-studio</code></pre>
+</body>
+</html>

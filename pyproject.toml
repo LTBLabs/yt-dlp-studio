@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yt-dlp-studio"
+dynamic = ["version"]
+description = "A friendly desktop app for downloading video and audio with yt-dlp"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+optional-dependencies = { thumbnails = ["pillow"] }
+classifiers = [
+    "Environment :: X11 Applications :: Tk",
+    "Environment :: Win32 (MS Windows)",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.gui-scripts]
+yt-dlp-studio = "ytdlp_studio.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/LTBLabs/yt-dlp-studio"
+
+[tool.setuptools]
+packages = ["ytdlp_studio"]
+
+[tool.setuptools.package-data]
+ytdlp_studio = ["assets/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "ytdlp_studio.__version__" }
+
+[tool.ruff]
+line-length = 120

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+LIST=/etc/apt/sources.list.d/yt-dlp-studio.list
+KEY=/usr/share/keyrings/yt-dlp-studio.gpg
+REPO_URL="@REPO_URL@"
+
+if [ "$1" = configure ]; then
+    # Precompile so the app starts faster (removed again in prerm).
+    python3 -m compileall -q /usr/share/yt-dlp-studio >/dev/null 2>&1 || true
+
+    # On a first install, add our apt repository so `apt upgrade` and the Software Updater
+    # keep the app current. Only when this build carries the signing key, and never if the
+    # user has already set the repository up (or removed it after a previous install).
+    if [ -z "$2" ] && [ -f "$KEY" ] && [ ! -e "$LIST" ] && [ ! -e "${LIST%.list}.sources" ]; then
+        echo "### Added by the yt-dlp Studio package. Delete this file to stop automatic updates." > "$LIST"
+        echo "deb [signed-by=$KEY] $REPO_URL ./" >> "$LIST"
+    fi
+fi
+exit 0

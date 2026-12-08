@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb desktop-file-utils
+
+      - name: Lint
+        run: pipx run ruff check --select F,E9,B ytdlp_studio scripts packaging
+
+      - name: Start the app from source
+        run: xvfb-run -a /usr/bin/python3 -m ytdlp_studio --smoke-test
+
+      - name: Build the .deb
+        run: scripts/build_deb.sh
+
+      - name: Install the .deb and start the installed app
+        run: |
+          sudo apt-get install -y ./dist/yt-dlp-studio_*_all.deb
+          desktop-file-validate /usr/share/applications/yt-dlp-studio.desktop
+          xvfb-run -a yt-dlp-studio --smoke-test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: dist/*.deb
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build app and installer
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+
+      - name: Start the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\pyinstaller\yt-dlp Studio\yt-dlp Studio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*.exe

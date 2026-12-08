@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+"""Launcher installed as /usr/bin/yt-dlp-studio by the .deb package."""
+import sys
+
+sys.path.insert(0, "/usr/share/yt-dlp-studio")
+
+from ytdlp_studio.__main__ import main  # noqa: E402
+
+sys.exit(main())

@@ -1,0 +1,160 @@
+name: Release
+
+# Push a tag like v1.2.0 (matching __version__ in ytdlp_studio/__init__.py) to publish:
+#   * a GitHub release with the .deb and the Windows installer
+#   * the signed apt repository on GitHub Pages     (needs secret APT_GPG_PRIVATE_KEY)
+#   * an update to the winget package               (needs secret WINGET_TOKEN and
+#                                                    variable WINGET_PACKAGE_ID)
+# See docs/RELEASING.md for the one-time setup.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the app version
+        run: |
+          v=$(python3 -c "import ytdlp_studio as m; print(m.__version__)")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match __version__ $v"; exit 1
+          fi
+
+      - name: Load the apt signing key
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::warning::Secret APT_GPG_PRIVATE_KEY is not set, so this .deb will not set up automatic updates."
+            exit 0
+          fi
+          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --export > "$RUNNER_TEMP/apt-key.gpg"
+          echo "APT_PUBLIC_KEY=$RUNNER_TEMP/apt-key.gpg" >> "$GITHUB_ENV"
+
+      - name: Build the .deb
+        run: scripts/build_deb.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: dist/*.deb
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build app and installer
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+
+      - name: Start the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\pyinstaller\yt-dlp Studio\yt-dlp Studio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*.exe
+
+  github-release:
+    needs: [deb, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          # Copies with fixed names so README links to /releases/latest/download/... always work.
+          cp "dist/yt-dlp-studio_${v}_all.deb" dist/yt-dlp-studio_all.deb
+          cp "dist/yt-dlp-Studio-Setup-${v}.exe" dist/yt-dlp-Studio-Setup.exe
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "yt-dlp Studio $v" --generate-notes
+
+  apt-repo:
+    needs: github-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-deb
+          path: incoming
+
+      - name: Publish to the apt repository (gh-pages branch)
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::warning::Secret APT_GPG_PRIVATE_KEY is not set; skipping the apt repository."
+            exit 0
+          fi
+          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          export GPG_KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$remote" gh-pages >/dev/null; then
+            git clone --quiet --depth 1 --branch gh-pages "$remote" site
+          else
+            git init --quiet -b gh-pages site && git -C site remote add origin "$remote"
+          fi
+
+          scripts/build_apt_repo.sh site incoming/*.deb
+
+          owner=${GITHUB_REPOSITORY%%/*}; name=${GITHUB_REPOSITORY#*/}
+          sed -e "s#@OWNER@#${owner,,}#g" -e "s#@REPO@#${GITHUB_REPOSITORY}#g" -e "s#@NAME@#${name}#g" \
+            packaging/site/index.html > site/index.html
+          touch site/.nojekyll
+
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit --quiet -m "apt: publish ${GITHUB_REF_NAME}"
+          git push --quiet origin gh-pages
+
+  winget:
+    needs: github-release
+    runs-on: windows-latest
+    steps:
+      - name: Submit the new version to winget
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_PACKAGE_ID: ${{ vars.WINGET_PACKAGE_ID }}
+        run: |
+          if (-not $env:WINGET_TOKEN -or -not $env:WINGET_PACKAGE_ID) {
+            Write-Host "::notice::WINGET_TOKEN or WINGET_PACKAGE_ID not set; skipping winget."
+            exit 0
+          }
+          $v = "$env:GITHUB_REF_NAME".TrimStart("v")
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/yt-dlp-Studio-Setup-$v.exe"
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          .\wingetcreate.exe update $env:WINGET_PACKAGE_ID --version $v --urls $url --submit --token $env:WINGET_TOKEN
