@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Live streams have their own options: record from the beginning, wait for a stream that hasn't started, and stop after a set time
 - Recording from the beginning now works on X and other sites where it used to fail

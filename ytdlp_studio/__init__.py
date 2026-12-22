@@ -1,6 +1,6 @@
 """yt-dlp Studio: a friendly desktop front end for yt-dlp."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 APP_NAME = "yt-dlp Studio"
 APP_ID = "yt-dlp-studio"
