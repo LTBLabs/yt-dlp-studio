@@ -10,6 +10,7 @@ Paste a link, see what it is, choose how you want it, and add it to the queue. N
 - **Video or audio:** pick a quality (up to 4K), container and codec, or save as MP3, M4A, Opus, FLAC or WAV
 - **Playlists and channels:** download all of them or only some items
 - **Queue:** run several downloads at once, pause and resume them, and retry failed ones
+- **Live streams:** record from now or from the beginning, wait for a scheduled stream to start, and stop after a set time
 - **Extras:** subtitles, chapters, thumbnails, metadata, SponsorBlock, clips (download only part of a video), speed limits and browser cookies for members-only videos
 - **History:** everything you've downloaded, one click away
 - **Stays up to date:** the app keeps yt-dlp updated (sites change often) and tells you when a new version of the app is out

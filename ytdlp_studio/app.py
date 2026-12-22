@@ -24,7 +24,7 @@ import webbrowser
 from collections import deque
 from datetime import date, datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 
 try:
     from PIL import Image, ImageDraw
@@ -60,8 +60,19 @@ DL_TEMPLATE = "download:" + P_DL + SEP.join([
 PP_TEMPLATE = "postprocess:" + P_PP + "%(progress.postprocessor)s" + SEP + "%(progress.status)s"
 TITLE_PRINT = "before_dl:" + P_T + SEP.join([
     "%(title)s", "%(playlist_title|)s", "%(playlist_index|)s", "%(n_entries|)s",
-    "%(format_id|)s", "%(resolution|)s"])
+    "%(format_id|)s", "%(resolution|)s", "%(is_live|)s"])
 FILE_PRINT = "after_move:" + P_F + "%(filepath)s"
+# yt-dlp hands live streams to ffmpeg, which by default logs every playlist tag it skips each time
+# it re-reads the playlist. On a long broadcast that is thousands of lines a second.
+FFMPEG_QUIET = "ffmpeg_i:-loglevel warning -stats"
+# yt-dlp's --live-from-start only works on the sites below and fails on all others. Elsewhere ffmpeg
+# can start from the oldest part of the stream the site still offers (the whole broadcast on X).
+FFMPEG_REWIND = FFMPEG_QUIET + " -live_start_index 0"
+FROM_START_SITES = re.compile(r"https?://([\w-]+\.)*(youtube\.com|youtu\.be|twitch\.tv|tver\.jp|openrec\.tv|"
+                              r"whowatch\.tv)/", re.I)
+FROM_START_ERRORS = ("--live-from-start is passed, but", "Option live_start_index not found")
+FFMPEG_STATS = re.compile(r"(?:frame=.*?)?L?size=\s*(\d+)\s*Ki?B\s+time=(\S+)\s+bitrate=\s*(\S+?)(?:kbits/s)?\s+"
+                          r"speed=\s*([\d.]+)?", re.I)
 
 PP_NAMES = {
     "Merger": "Merging video and audio", "ExtractAudio": "Converting audio",
@@ -117,6 +128,21 @@ def spn(key, label, flag, tip, lo, hi, default):
 
 # (column, title, subtitle, items)
 OPTION_GROUPS = [
+    (0, "Live streams", "For streams that are on now or about to start. Stopping one keeps what was recorded.", [
+        chk("live_start", "Record from the beginning", "--live-from-start",
+            "Start from the beginning of the stream instead of the current moment. Some sites only keep the "
+            "last part of a stream; then recording starts from the oldest part they still have."),
+        cho("live_wait", "If it hasn't started", "--wait-for-video",
+            "Keep checking a scheduled stream and start recording when it goes live. "
+            "It uses one of the 'Downloads at once' places while it waits.",
+            [("Don't wait", ""), ("Check every 30 s", "30"), ("Check every minute", "60"),
+             ("Check every 5 min", "300")]),
+        cho("live_limit", "Stop recording after", "",
+            "Stop and save the recording after this long. The time counts from when recording starts.",
+            [("The stream ends", ""), ("15 minutes", "900"), ("30 minutes", "1800"), ("1 hour", "3600"),
+             ("2 hours", "7200"), ("3 hours", "10800"), ("4 hours", "14400"), ("6 hours", "21600"),
+             ("8 hours", "28800"), ("12 hours", "43200")]),
+    ]),
     (0, "Subtitles", "Captions saved next to the file or inside it.", [
         chk("subs", "Download subtitles", "--write-subs",
             "Save subtitles written by the uploader, in the languages chosen below."),
@@ -210,8 +236,6 @@ OPTION_GROUPS = [
             [("Don't", ""), ("Firefox", "firefox"), ("Chrome", "chrome"), ("Chromium", "chromium"),
              ("Brave", "brave"), ("Edge", "edge"), ("Opera", "opera"), ("Vivaldi", "vivaldi")]),
         chk("ipv4", "Force IPv4", "--force-ipv4", "Only connect over IPv4. Fixes some slow or blocked connections."),
-        chk("live_start", "Record live streams from the beginning", "--live-from-start",
-            "For a stream that's live right now, start from its beginning instead of the current moment."),
         ent("proxy", "Proxy", "--proxy", "e.g. socks5://127.0.0.1:1080 or http://host:port. Leave blank for none.", "", 22),
     ]),
     (1, "App behaviour", "Settings for this window rather than yt-dlp.", [
@@ -301,6 +325,16 @@ def looks_like_url(s):
 def is_playlist_url(url):
     return bool(re.search(r"[?&]list=|/playlist|/@[^/]+/?(videos|shorts|streams|playlists)?/?$|"
                           r"/channel/|/c/|/user/|/sets/|/album/", url))
+
+
+def without_from_start(args):
+    """The next thing to try when a stream can't be recorded from its beginning, or None."""
+    if "--live-from-start" in args:
+        rest = [FFMPEG_REWIND if a == FFMPEG_QUIET else a for a in args if a != "--live-from-start"]
+        return rest if FFMPEG_REWIND in rest else None
+    if FFMPEG_REWIND in args:
+        return [FFMPEG_QUIET if a == FFMPEG_REWIND else a for a in args]
+    return None
 
 
 def time_ok(t):
@@ -401,9 +435,10 @@ def label(parent, text="", fg="text", font="body", bg=None, **kw):
 class Job:
     _ids = itertools.count(1)
 
-    def __init__(self, url, args, summary, title=None, outdir=""):
+    def __init__(self, url, args, summary, title=None, outdir="", live_limit=0):
         self.id = next(self._ids)
         self.url, self.args, self.summary, self.outdir = url, args, summary, outdir
+        self.live_limit = live_limit  # seconds; 0 records until the stream ends
         self.title = title or url
         self.named = bool(title)
         self.iid = None
@@ -428,12 +463,20 @@ class Job:
         self.note = ""
         self.proc = None
         self.stop_requested = False
+        self.live = self.waiting = self.no_from_start = False
+        self.captured = ""
+        self.rec_started = None
         self.started = self.ended = None
         self.log = deque(maxlen=300)
 
     @property
     def active(self):
         return self.proc is not None
+
+    @property
+    def saving(self):
+        """A live recording that was told to stop and is being turned into its final file."""
+        return self.active and self.live and self.stop_requested
 
     def size_text(self):
         sizes = [os.path.getsize(f) for f in self.files if os.path.isfile(f)]
@@ -455,6 +498,7 @@ class App(tk.Tk):
     def __init__(self, smoke_test=False):
         super().__init__(className="ytdlp-studio")
         self.smoke_test = smoke_test
+        self.closing = False
         self.title(APP)
         self.configure(bg=C["bg"])
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
@@ -897,8 +941,8 @@ class App(tk.Tk):
             row(0, "Quality", combo("quality", QUALITIES),
                 "Highest resolution to download. yt-dlp picks the best version at or below it."),
             row(1, "Container", combo("container", CONTAINERS),
-                "File type of the finished video. MP4 plays everywhere; MKV holds anything; Auto keeps "
-                "whatever the site serves."),
+                "File type of the finished video. MP4 plays everywhere; MKV holds anything; WEBM is used "
+                "when the video allows it; Auto keeps whatever the site serves."),
             row(2, "Codec", combo("codec", CODECS),
                 "Preferred video compression. H.264 is the most compatible; AV1 and VP9 are smaller "
                 "but need newer devices."),
@@ -1520,6 +1564,10 @@ class App(tk.Tk):
         if not clean:
             a += ["--newline", "--color", "never", "--no-quiet", "--progress-template", DL_TEMPLATE,
                   "--progress-template", PP_TEMPLATE, "--print", TITLE_PRINT, "--print", FILE_PRINT]
+        from_start = s["live_start"] and bool(FROM_START_SITES.match(url))
+        rewind = s["live_start"] and not from_start
+        if rewind or not clean:
+            a += ["--downloader-args", FFMPEG_REWIND if rewind else FFMPEG_QUIET]
         js = find_js_runtime()
         if js and not clean:
             a += ["--js-runtimes", js]
@@ -1563,7 +1611,11 @@ class App(tk.Tk):
                     sort.append("ext:webm:webm")
                 if sort:
                     a += ["-S", ",".join(sort)]
-            if s["container"] != "Auto":
+            if s["container"] == "WEBM":
+                # WEBM can't hold H.264 or AAC, which many sites and most live streams use, and forcing it
+                # fails after the download. Those are kept as MKV or in the format they came in.
+                a += ["--merge-output-format", "webm/mkv"]
+            elif s["container"] != "Auto":
                 a += ["--merge-output-format", s["container"].lower(), "--remux-video", s["container"].lower()]
 
         a.append("--yes-playlist" if s["playlist"] else "--no-playlist")
@@ -1591,9 +1643,11 @@ class App(tk.Tk):
                           ("write_desc", "--write-description"), ("write_info", "--write-info-json"),
                           ("restrict", "--restrict-filenames"), ("overwrite", "--force-overwrites"),
                           ("keep", "-k"), ("split_chapters", "--split-chapters"), ("mtime", "--mtime"),
-                          ("ipv4", "--force-ipv4"), ("live_start", "--live-from-start")):
+                          ("ipv4", "--force-ipv4")):
             if s[key]:
                 a.append(flag)
+        if from_start:
+            a.append("--live-from-start")
         if s["write_comments"]:
             a += ["--write-comments"] + ([] if s["write_info"] else ["--write-info-json"])
 
@@ -1608,7 +1662,8 @@ class App(tk.Tk):
             if s["keyframes"]:
                 a.append("--force-keyframes-at-cuts")
 
-        for key, flag in (("rate", "-r"), ("sleep", "--sleep-interval"), ("cookies", "--cookies-from-browser")):
+        for key, flag in (("rate", "-r"), ("sleep", "--sleep-interval"), ("cookies", "--cookies-from-browser"),
+                          ("live_wait", "--wait-for-video")):
             val = cm[key].get(s[key], "")
             if val:
                 a += [flag, val]
@@ -1706,7 +1761,8 @@ class App(tk.Tk):
                 dup += 1
                 continue
             info = self.info_cache.get((u, s["playlist"]))
-            job = Job(u, self.build_args(u, s), summary, info.get("title") if info else None, s["outdir"])
+            job = Job(u, self.build_args(u, s), summary, info.get("title") if info else None, s["outdir"],
+                      int(self.choice_maps["live_limit"].get(s["live_limit"]) or 0))
             self.jobs.append(job)
             job.iid = self.tree.insert("", "end", values=self.row(job), tags=(job.status,))
             self.log_line(f"Queued #{job.id}: {job.title}", "muted")
@@ -1733,6 +1789,8 @@ class App(tk.Tk):
             status = "Downloading " + j.stream_kind if j.stream_kind else "Downloading"
             if j.pl_count > 1:
                 status = f"Item {j.pl_index}/{j.pl_count} · {j.stream_kind or 'downloading'}"
+            if j.live:
+                status = "Saving recording" if j.stop_requested else "Recording live"
         elif j.status == "Processing":
             status = j.phase
         elif j.status == "Done" and j.note:
@@ -1740,6 +1798,8 @@ class App(tk.Tk):
         else:
             status = j.status
         prog = "" if j.status == "Queued" else f"{bar(j.pct)}  {j.pct:3.0f}%"
+        if j.live and j.status == "Downloading":
+            prog = j.captured
         active = j.status == "Downloading"
         return (j.title, j.summary, f"{sym}  {status}", prog, j.size_text(),
                 f"{human_bytes(j.speed)}/s" if active and j.speed else "—",
@@ -1766,10 +1826,19 @@ class App(tk.Tk):
     def stop_queue(self):
         active = [j for j in self.jobs if j.active]
         self.running = False
+        if active and all(j.saving for j in active):
+            if messagebox.askyesno(APP, "Still saving the recording. Long ones can take several minutes.\n\n"
+                                        "Force it to stop? The saved file may be unusable."):
+                for j in active:
+                    self.kill_job(j)
+            return
         for j in active:
             self.stop_job(j)
-        if active:
+        if any(j.live for j in active):
+            self.toast("Stopping. Live recordings are being saved, which can take a few minutes.", "info")
+        elif active:
             self.toast(f"Paused {len(active)} download{'s' if len(active) > 1 else ''}. Press Start to resume.", "info")
+        if active:
             self.log_line("Queue paused", "warn")
 
     def stop_job(self, j, hold=False):
@@ -1779,11 +1848,23 @@ class App(tk.Tk):
                 j.status, j.phase = "Paused", "Paused by you"
                 self.refresh_row(j)
             return
+        if j.saving:  # a second interrupt would break the file being written
+            return
         j.stop_requested = True
-        j.phase = "Stopping…"
+        j.phase = "Saving the recording…" if j.live else "Stopping…"
+        if j.waiting:  # yt-dlp takes an interrupt here as "check again now"
+            osutil.kill(j.proc)
+            return
         osutil.interrupt(j.proc)
+        if j.live:  # converting hours of video takes a while, so there is no time limit
+            return
         proc = j.proc
         self.after(6000, lambda: osutil.kill(proc))
+
+    @staticmethod
+    def kill_job(j):
+        if j.proc:
+            osutil.kill(j.proc)
 
     def schedule(self):
         if not self.running:
@@ -1851,6 +1932,7 @@ class App(tk.Tk):
             elif to_float(fi) and to_float(fc):
                 j.stream_pct = min(100.0, to_float(fi) / to_float(fc) * 100)
             j.total, j.speed, j.eta = t, to_float(spd), to_float(eta)
+            j.rec_started = j.rec_started or time.time()
             hv, ha = vc not in ("none", "NA", ""), ac not in ("none", "NA", "")
             j.stream_kind = "video + audio" if hv and ha else ("video" if hv else ("audio" if ha else ""))
             j.status = "Downloading"
@@ -1860,6 +1942,9 @@ class App(tk.Tk):
                 j.pct = ((max(j.pl_index, 1) - 1) + j.stream_pct / 100) / j.pl_count * 100
             else:
                 j.pct = j.stream_pct
+            if j.live:
+                j.pct = 0.0
+                j.phase = "Saving the recording…" if j.stop_requested else "Recording live"
             return
         if line.startswith(P_PP):
             name, _, state = line[len(P_PP):].partition(SEP)
@@ -1869,8 +1954,9 @@ class App(tk.Tk):
             self.add_job_log(j, f"[{name}] {state}", "muted")
             return
         if line.startswith(P_T):
-            p = (line[len(P_T):].split(SEP) + [""] * 6)[:6]
-            title, pl_title, idx, n, fmt, res = p
+            p = (line[len(P_T):].split(SEP) + [""] * 7)[:7]
+            title, pl_title, idx, n, fmt, res, live = p
+            j.live, j.waiting = live == "True", False
             if pl_title and pl_title != "NA" and n and n != "NA":
                 if not j.named:
                     j.title = pl_title
@@ -1890,6 +1976,29 @@ class App(tk.Tk):
             j.files.append(path)
             self.add_job_log(j, f"Saved: {path}", "ok")
             return
+        if m := FFMPEG_STATS.match(line):  # live streams: ffmpeg reports progress, yt-dlp doesn't
+            size, at, rate, speed = m.groups()
+            rate, speed = to_float(rate), to_float(speed)
+            j.total, j.eta = int(size) * 1024, None
+            j.speed = rate * 1000 / 8 * speed if rate and speed else None
+            j.rec_started = j.rec_started or time.time()
+            j.captured = at.split(".")[0]
+            j.status = "Downloading"
+            if not j.stop_requested:
+                j.phase = f"{'Recording' if j.live else 'Downloading'} · {j.captured} captured"
+            return
+        if line.startswith("[wait] Remaining time"):  # once a second
+            j.waiting = True
+            j.phase = "Waiting for the stream to start · next check in " + line.rsplit(" ", 1)[-1]
+            return
+        if "Non-monotonic DTS" in line:  # harmless, and constant on some streams
+            return
+        if line.startswith("[wait]") or not line.strip():
+            j.waiting = False
+            if not line.strip():
+                return
+        if any(e in line for e in FROM_START_ERRORS):
+            j.no_from_start = True
         tag = None
         if line.startswith("ERROR"):
             tag = "err"
@@ -1921,7 +2030,22 @@ class App(tk.Tk):
 
     def on_exit(self, j, rc):
         j.proc, j.ended, j.speed, j.eta = None, time.time(), None, None
-        if j.stop_requested:
+        if j.no_from_start and rc and not j.files and not j.stop_requested and self.running:
+            args = without_from_start(j.args)
+            if args:
+                self.log_line(f"#{j.id} " + ("Trying another way to record from the beginning" if FFMPEG_REWIND in args
+                                            else "Can't start from the beginning here, so recording from now"), "warn")
+                j.args = args
+                self.launch(j)
+                return
+        if j.stop_requested and j.live and j.files:
+            j.status, j.held = "Done", False
+            j.phase = "Recording stopped and saved"
+            self.log_line(f"#{j.id} ✓ Recording saved: {j.title}", "ok")
+            self.add_history(j)
+            if self.v["notify"].get():
+                self.notify("Recording saved", j.title)
+        elif j.stop_requested and not (j.live and j.error):
             j.status, j.phase = "Paused", "Paused by you" if j.held else "Paused, resumes when you press Start"
             self.log_line(f"#{j.id} ‖ Paused: {j.title}", "warn")
         elif rc == 0:
@@ -1939,6 +2063,8 @@ class App(tk.Tk):
             self.add_history(j)
         else:
             j.status = "Failed"
+            if j.live and j.rec_started and j.error:
+                j.error += "  What was recorded is still in the download folder."
             j.phase = j.error or f"yt-dlp stopped with exit code {rc}. See the Log tab."
             self.log_line(f"#{j.id} ✕ Failed: {j.title}: {j.phase}", "err")
             self.toast(f"Failed: {j.title[:50]}\n{j.phase[:160]}", "err")
@@ -1981,7 +2107,7 @@ class App(tk.Tk):
             m.add_command(label="Show in folder", command=lambda: reveal_path(one.files[-1]))
             m.add_separator()
         if any(j.active or j.status == "Queued" for j in sel):
-            m.add_command(label="Pause", command=lambda: [self.stop_job(j, hold=True) for j in sel])
+            m.add_command(label="Stop and save" if all(j.live for j in sel) else "Pause", command=lambda: [self.stop_job(j, hold=True) for j in sel])
         if any(j.status == "Paused" for j in sel):
             m.add_command(label="Resume", command=lambda: self.resume_jobs(sel))
         if any(j.status in ("Failed", "Partial", "Done") for j in sel):
@@ -2029,6 +2155,9 @@ class App(tk.Tk):
         for j in self.selected_jobs():
             if j.active:
                 self.stop_job(j, hold=True)
+                if j.saving:
+                    self.toast("Saving the recording first. You can remove it when that's done.", "info")
+                    continue
             self.jobs.remove(j)
             self.tree.delete(j.iid)
         self.show_details()
@@ -2042,7 +2171,8 @@ class App(tk.Tk):
         self.refresh_queue_meta()
 
     def import_list(self):
-        path = filedialog.askopenfilename(title="Import links", filetypes=[("Text files", "*.txt"), ("All", "*")])
+        from .filebrowser import ask_open_file
+        path = ask_open_file(self, "Import links", [("Text files", "*.txt"), ("All files", "*")])
         if not path:
             return
         try:
@@ -2097,7 +2227,7 @@ class App(tk.Tk):
         self.d_fields["Saved to"].configure(text=where + (f"  (+{len(j.files) - 1} more)" if len(j.files) > 1 else ""))
         dl = j.size_text()
         if j.status == "Downloading" and j.speed:
-            dl += f"  at {human_bytes(j.speed)}/s, {human_time(j.eta)} left"
+            dl += f"  at {human_bytes(j.speed)}/s" + ("" if j.live else f", {human_time(j.eta)} left")
         self.d_fields["Downloaded"].configure(text=dl + (f"   ·   {j.warnings} warning(s)" if j.warnings else ""))
         if j.started:
             el = (j.ended or time.time()) - j.started
@@ -2306,7 +2436,9 @@ class App(tk.Tk):
             return ""
 
     def browse(self):
-        d = filedialog.askdirectory(initialdir=self.v["outdir"].get() or str(Path.home()))
+        from .filebrowser import ask_directory
+        recent = dict.fromkeys(os.path.dirname(f) for h in self.history for f in (h.get("files") or [])[:1])
+        d = ask_directory(self, self.v["outdir"].get() or str(Path.home()), list(recent))
         if d:
             self.v["outdir"].set(d)
 
@@ -2472,6 +2604,11 @@ class App(tk.Tk):
 
     def tick(self):
         self.ticks += 1
+        for j in self.jobs:
+            if (j.live and j.active and j.live_limit and j.rec_started and not j.stop_requested
+                    and time.time() - j.rec_started >= j.live_limit):
+                self.log_line(f"#{j.id} Time limit reached, saving the recording", "info")
+                self.stop_job(j, hold=True)
         if self.running:
             self.schedule()
         counts, waiting, active = self.refresh_queue_meta()
@@ -2541,13 +2678,37 @@ class App(tk.Tk):
 
     def on_close(self):
         active = [j for j in self.jobs if j.active]
-        if active and not messagebox.askyesno(APP, f"{len(active)} download(s) in progress. Pause them and quit?\n"
-                                                   "Partial files are kept and can resume later."):
+        live = [j for j in active if j.live]
+        if self.closing:
+            if live and not messagebox.askyesno(APP, "Still saving the recording. Long ones can take several "
+                                                     "minutes.\n\nQuit anyway? The saved file may be unusable."):
+                return
+            for j in live:
+                self.kill_job(j)
+            self.destroy()
             return
+        if live:
+            msg = "A live stream is being recorded. Stop, save it and quit?\nThe window closes when it's saved."
+        else:
+            msg = (f"{len(active)} download(s) in progress. Pause them and quit?\n"
+                   "Partial files are kept and can resume later.")
+        if active and not messagebox.askyesno(APP, msg):
+            return
+        self.running = False
         for j in active:
             self.stop_job(j)
         self.save_settings()
-        self.destroy()
+        self.closing = True
+        if live:
+            self.toast("Saving the recording. The window will close when it's done.", "info")
+        self.finish_close()
+
+    def finish_close(self):
+        # yt-dlp can't finish the file without us reading its output, so stay until it's done
+        if any(j.live and j.active for j in self.jobs):
+            self.after(300, self.finish_close)
+        else:
+            self.destroy()
 
 
 if __name__ == "__main__":
