@@ -1,18 +1,18 @@
 Architectures: all amd64 arm64 armhf i386
 Codename: stable
-Date: Tue, 08 Dec 2026 00:41:27 +0000
+Date: Tue, 22 Dec 2026 08:23:58 +0000
 Label: yt-dlp Studio
 Origin: yt-dlp Studio
 Suite: stable
 MD5Sum:
- aee2d1be74181741e237bcbae6334783             1103 Packages
- eb883ef5e9b208e9170c025fabe86178              735 Packages.gz
+ 355b50c3d933e38ae978b2d3d0f49ff0             2206 Packages
+ 3ee41de8bed9768d2bff9eaf29658591              948 Packages.gz
 SHA1:
- 8271704bf67b48ba7b4992fb16d9b4543a41c67d             1103 Packages
- 3bcd8923a81f2e0f4bf01793468cf73d7e24d354              735 Packages.gz
+ 947f7dba2839995df81817bfb433a3328113bb4a             2206 Packages
+ 2a6d9a2da989bd847b53b01b10ad99dcc437e5fb              948 Packages.gz
 SHA256:
- aee1c682ff91ddc9acad244c7668b7587c910282c7a9156d42c3631d9c533fe4             1103 Packages
- 64ff4e86457ee246b1c8ce035e8830c28ee56f35276bb963504f50e6ebcb9a9d              735 Packages.gz
+ 91bea1c237c0d856034ade6f0f517c48952c9bf8a29e0809164b586b57760b76             2206 Packages
+ eb85f80d77f35c0ee63b6746538ca5a82e50275ac7014540ec72e7e0db63abc0              948 Packages.gz
 SHA512:
- 48c664c63ab0d4be86637c2997c7b849f976d9b0769ec3e47ac62224e26baaf9afbb5dc0308764b6101f7724972a5a0d294fead2d678b9ab3ea212016ec375aa             1103 Packages
- c2d80d93cbfa8cd73c691997a9f1253ad0dff767b4c8f814a1a543d1e53c3bd32b051cb81cc0f7530189d2ce2d3e5c6450a3887242bb0a714184fa6977c13fad              735 Packages.gz
+ 1cf8f4cd67020401f2cd3e6511c724a3ba22318c5eec0f9108521d9ba2ab0d9f5fcec1c167220f536cafaa0175cfccc90a9c17bafb2b17d644d355a3295153d9             2206 Packages
+ 65faa10419ff4aba4af8f0cfa1c028fdedade2373918363df042cfef212e4b4b89ac6b0a6500538c027d19914d65e90ee83c9aa15c9803c0bb034134ae9581f1              948 Packages.gz

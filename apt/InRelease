@@ -3,35 +3,35 @@ Hash: SHA512
 
 Architectures: all amd64 arm64 armhf i386
 Codename: stable
-Date: Tue, 08 Dec 2026 00:41:27 +0000
+Date: Tue, 22 Dec 2026 08:23:58 +0000
 Label: yt-dlp Studio
 Origin: yt-dlp Studio
 Suite: stable
 MD5Sum:
- aee2d1be74181741e237bcbae6334783             1103 Packages
- eb883ef5e9b208e9170c025fabe86178              735 Packages.gz
+ 355b50c3d933e38ae978b2d3d0f49ff0             2206 Packages
+ 3ee41de8bed9768d2bff9eaf29658591              948 Packages.gz
 SHA1:
- 8271704bf67b48ba7b4992fb16d9b4543a41c67d             1103 Packages
- 3bcd8923a81f2e0f4bf01793468cf73d7e24d354              735 Packages.gz
+ 947f7dba2839995df81817bfb433a3328113bb4a             2206 Packages
+ 2a6d9a2da989bd847b53b01b10ad99dcc437e5fb              948 Packages.gz
 SHA256:
- aee1c682ff91ddc9acad244c7668b7587c910282c7a9156d42c3631d9c533fe4             1103 Packages
- 64ff4e86457ee246b1c8ce035e8830c28ee56f35276bb963504f50e6ebcb9a9d              735 Packages.gz
+ 91bea1c237c0d856034ade6f0f517c48952c9bf8a29e0809164b586b57760b76             2206 Packages
+ eb85f80d77f35c0ee63b6746538ca5a82e50275ac7014540ec72e7e0db63abc0              948 Packages.gz
 SHA512:
- 48c664c63ab0d4be86637c2997c7b849f976d9b0769ec3e47ac62224e26baaf9afbb5dc0308764b6101f7724972a5a0d294fead2d678b9ab3ea212016ec375aa             1103 Packages
- c2d80d93cbfa8cd73c691997a9f1253ad0dff767b4c8f814a1a543d1e53c3bd32b051cb81cc0f7530189d2ce2d3e5c6450a3887242bb0a714184fa6977c13fad              735 Packages.gz
+ 1cf8f4cd67020401f2cd3e6511c724a3ba22318c5eec0f9108521d9ba2ab0d9f5fcec1c167220f536cafaa0175cfccc90a9c17bafb2b17d644d355a3295153d9             2206 Packages
+ 65faa10419ff4aba4af8f0cfa1c028fdedade2373918363df042cfef212e4b4b89ac6b0a6500538c027d19914d65e90ee83c9aa15c9803c0bb034134ae9581f1              948 Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEE9tOpAGnSX5s9UykOzPzVnUkD9RkFAmsXUjcACgkQzPzVnUkD
-9RkI9g//Y/XgcIQwah1x76azUyAt7qZt7WXmplW3o1g+H9Qtax3ngdY6+RgVdO8b
-tauDHjd2uHDq3qVO3wenpZqXhcS+sAOKCCcJ+Cx2VETwIxuyMWImD57+KWHX0YX3
-q1vN/TcRVlJU0H129VSFnkZaiMUjxZp2UOx2eteh0YvydHbNTAqggEf/K41d86tA
-368WZGbC2+v94UHNtlxpM3I+Ugp0DwOt2d+6wvt8zNUslw69pTDEMYlFHGpm7mN7
-kO8E7pUTKoCOrMiapf1r97si+8z5UgeJByyeGWyD1IcVTmhUzDWyyOxOKy7qQ3xt
-yz7J9OPKSM+hOiOspqNIlzeIora+lIIO5kQjK4fQDkRdrtuB3hBRG8cUb7mcmA6g
-t/5eFMSlRxWFzzjdGuSFBv9vRMcaHJzmRhNMdiRf1UcCnTCI9c3xZ7H90Vibfo8L
-CIewVFrQUYlzJV6yjq2rGiFOCku89kEwjlLAIF0Lx156GE05UsQ3ya7QsT4d7aEZ
-8+de8dTd0+N+/+MWl5A1xEWW9T1+PEfHbj3fq7WVY/P4Kca0drqRI3uSd5T9l+DF
-4mbA/UarDCY2/4ikNlBjuhjXyo+BdrHkhZy2zoC5gJJguhVW/lRgTWtUuhrUtBbf
-igxvrgBNGO9FUn5B/FVVEZZpmnc6jQ+htS3ntXM6+s/xh21Ih/Y=
-=784L
+iQIzBAEBCgAdFiEE9tOpAGnSX5s9UykOzPzVnUkD9RkFAmsqM54ACgkQzPzVnUkD
+9RkOWQ/+L8Jn9wPLTw0tvKg+kHuQP62pLtR9hWucLigTGyR2G75O25eZP8R1oFYG
+WcHiuxmBDiw2vW8cBhANfmvxaaGEbzOXbqh70H+Q+p1G3vzDw4B+Fq8FlSsOYnfC
+Wpt/8BIBRFmlmipJ+W+MpGt6k9mu+PCDEoJZqdq02P3BsLNKy89CC1DF2/0Tfs2F
+snKP86Md/zMs7RJbLEL5mGVQ7ZwANjkisoRHMdYy0Dhk2Au7DMEZRHJpRz9VoLEo
+mGdPtVgHZsKmgFZdgvcRPxfLQPgvPLcC0H+IOTrAKfrQ+i6RZk3xz77KL2/hF2EM
+udHahm4x+yRIUMSy9xRrip9R0vaIOpU3vXskXFWQMA9fvMDJVUpwqrX9guEHQWsf
+J5kb2DLgg/HRXXBNQ+LSrlCGBTz+P8X0E0ZqSiNPNsZK7q6hVqHfGmLQY8WVzYCu
+8rQrRVJe+0ZTUs5vr5fxU8XTxdUXjyi8GM72ZSj7MAUDoCdh4B/w8A6Pc2R6Mj0a
+j2bnPZsaUFcXTqLq3dEYYvXqpyDqN+P0Qh2ucbWn8CringjFXbf/eIwf+THr415q
+x2PIB2Gin3xoOxoo0kCdyr49Eri8WzJKDFCQc6ZJLQkAdyGUr6zGWoBh6y2UTEJy
+3bEbk4Eyhu30PR2Eu64h82Q7trsEZn5tNFX3cjyovhkhOvY6Qc4=
+=uNEr
 -----END PGP SIGNATURE-----

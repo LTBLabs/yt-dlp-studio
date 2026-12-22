@@ -22,3 +22,27 @@ Description: friendly desktop app for downloading video and audio with yt-dlp
  On first start the app downloads its own copy of yt-dlp (and Deno, which
  YouTube needs) and keeps yt-dlp up to date automatically.
 
+Package: yt-dlp-studio
+Architecture: all
+Version: 1.1.0
+Priority: optional
+Section: video
+Maintainer: LTBLabs <LTBLabs@users.noreply.github.com>
+Installed-Size: 344
+Depends: python3 (>= 3.10), python3-tk, ffmpeg, ca-certificates
+Recommends: python3-pil, libnotify-bin
+Filename: pool/yt-dlp-studio_1.1.0_all.deb
+Size: 77412
+MD5sum: f21e4db8d79008d5b6467870bb0174a0
+SHA1: 97bf37b46c9e45b319f1b9d9c65e7241894f0b20
+SHA256: 01000e0c6b785fa5b4828a3d9a0f854939495eb600cb2a21b3739469ba7c8ca3
+SHA512: 4cb28dfe0901b74744b069fbf238a23ecb4b1d143eb5a16b259abffa12f6c807e1dbd904fe2dc721348f298848447cce20de9dbce7a9c594b404199ac0a07f15
+Homepage: https://github.com/LTBLabs/yt-dlp-studio
+Description: friendly desktop app for downloading video and audio with yt-dlp
+ Paste a link from YouTube or thousands of other sites, preview it, pick the
+ quality or audio format you want and queue it up. Playlists, subtitles,
+ SponsorBlock, clips and more, without touching the command line.
+ .
+ On first start the app downloads its own copy of yt-dlp (and Deno, which
+ YouTube needs) and keeps yt-dlp up to date automatically.
+
