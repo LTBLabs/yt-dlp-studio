@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Live recordings survive internet outages: the app waits for the connection, continues from the exact piece where it stopped, and joins everything into one file
+- An outage no longer makes a live recording show as finished, or leaves a silent gap in it
+- "Continue recording" in the History tab and the queue's right-click menu carries on a live recording that was stopped or cut short
+
 ## 1.1.0
 
 - Live streams have their own options: record from the beginning, wait for a stream that hasn't started, and stop after a set time

@@ -32,7 +32,7 @@ except Exception:  # Pillow is optional; ffmpeg is used for thumbnails instead
     Image = ImageDraw = None
 
 from . import APP_NAME as APP
-from . import __version__, deps, osutil
+from . import __version__, deps, liveresume, osutil
 from .deps import find_js_runtime
 from .osutil import open_path, reveal_path
 
@@ -70,6 +70,7 @@ FFMPEG_QUIET = "ffmpeg_i:-loglevel warning -stats"
 FFMPEG_REWIND = FFMPEG_QUIET + " -live_start_index 0"
 FROM_START_SITES = re.compile(r"https?://([\w-]+\.)*(youtube\.com|youtu\.be|twitch\.tv|tver\.jp|openrec\.tv|"
                               r"whowatch\.tv)/", re.I)
+SKIPPED_SEGMENT = re.compile(r"Segment (\d+) of playlist \d+ failed too many times, skipping")
 FROM_START_ERRORS = ("--live-from-start is passed, but", "Option live_start_index not found")
 FFMPEG_STATS = re.compile(r"(?:frame=.*?)?L?size=\s*(\d+)\s*Ki?B\s+time=(\S+)\s+bitrate=\s*(\S+?)(?:kbits/s)?\s+"
                           r"speed=\s*([\d.]+)?", re.I)
@@ -337,6 +338,15 @@ def without_from_start(args):
     return None
 
 
+def clock_seconds(t):
+    """'01:02:03.45' -> 3723.45"""
+    try:
+        h, m, s = t.split(":")
+        return max(0.0, int(h) * 3600 + int(m) * 60 + float(s))
+    except ValueError:
+        return 0.0
+
+
 def time_ok(t):
     return not t or bool(re.match(r"^\d+(:\d{1,2}){0,2}(\.\d+)?$", t.strip()))
 
@@ -443,7 +453,21 @@ class Job:
         self.named = bool(title)
         self.iid = None
         self.held = False
+        self.new_recording()
         self.reset()
+
+    def new_recording(self):
+        """State of a live recording that may be made in several parts (see liveresume.py)."""
+        self.parts = []           # finished and saving parts, in order
+        self.detached = {}        # processes still saving a part while the next one records
+        self.step = ""            # "", "checking", "saving" or "joining"
+        self.check_id = self.tries = self.errors = self.empty = 0
+        self.start_seq = self.behind = None
+        self.seg_fails = {}       # segment number: how often it couldn't be fetched
+        self.gap = False
+        self.incomplete = ""
+        self.history_entry = None  # the finished recording this one continues
+        self.join_proc = None
 
     def reset(self):
         self.status = "Queued"
@@ -465,13 +489,17 @@ class Job:
         self.stop_requested = False
         self.live = self.waiting = self.no_from_start = False
         self.captured = ""
+        self.captured_s = 0.0
+        self.dest = ""
+        self.failed_seq = None
+        self.began = []  # when ffmpeg started
         self.rec_started = None
         self.started = self.ended = None
         self.log = deque(maxlen=300)
 
     @property
     def active(self):
-        return self.proc is not None
+        return self.proc is not None or bool(self.step)
 
     @property
     def saving(self):
@@ -1217,7 +1245,8 @@ class App(tk.Tk):
         self.h_info = label(t, "", fg="muted", font="small")
         self.h_info.pack(side="left")
         for text, cmd in (("Clear history", self.clear_history), ("Remove", self.history_remove),
-                          ("Download again", self.history_again), ("Show in folder", self.history_reveal),
+                          ("Download again", self.history_again), ("Continue recording", self.history_continue),
+                          ("Show in folder", self.history_reveal),
                           ("Open", self.history_open)):
             ttk.Button(t, text=text, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
         holder = tk.Frame(f, bg=C["card"])
@@ -1800,6 +1829,8 @@ class App(tk.Tk):
         prog = "" if j.status == "Queued" else f"{bar(j.pct)}  {j.pct:3.0f}%"
         if j.live and j.status == "Downloading":
             prog = j.captured
+        if j.step == "checking":
+            status, prog = ("Reconnecting" if j.tries else "Checking stream"), j.captured
         active = j.status == "Downloading"
         return (j.title, j.summary, f"{sym}  {status}", prog, j.size_text(),
                 f"{human_bytes(j.speed)}/s" if active and j.speed else "—",
@@ -1843,6 +1874,11 @@ class App(tk.Tk):
 
     def stop_job(self, j, hold=False):
         j.held = hold or j.held
+        if j.step:  # not recording at this moment, so just finish with what there is
+            if not j.stop_requested:
+                j.stop_requested = True
+                self.finish_live(j)
+            return
         if not j.proc:
             if j.status == "Queued" and hold:
                 j.status, j.phase = "Paused", "Paused by you"
@@ -1863,8 +1899,9 @@ class App(tk.Tk):
 
     @staticmethod
     def kill_job(j):
-        if j.proc:
-            osutil.kill(j.proc)
+        for proc in [j.proc, j.join_proc, *j.detached]:
+            if proc:
+                osutil.kill(proc)
 
     def schedule(self):
         if not self.running:
@@ -1894,26 +1931,42 @@ class App(tk.Tk):
         if self.v["notify"].get() and len(ended) > 1:
             self.notify("Queue finished", msg)
 
-    def launch(self, j):
-        resumed = j.status == "Paused"
+    def launch(self, j, part_args=None):
+        """Start yt-dlp for a job, or with part_args for the next part of a live recording."""
+        args = part_args or j.args
+        resumed = j.status == "Paused" or bool(part_args)
         keep_files = j.files if resumed else []
+        keep = (j.log, j.started, j.rec_started, j.captured, j.warnings)
         j.reset()
         j.files = keep_files
         j.status, j.phase, j.started = "Starting", "Connecting to the site…", time.time()
+        if part_args:
+            j.log, j.started, j.rec_started, j.captured, j.warnings = keep
+            j.live, j.phase, j.step = True, "Continuing the recording…", ""
+            j.size_acc = sum(p.size for p in j.parts)
+        else:
+            j.new_recording()
+            j.start_seq = 0 if FFMPEG_REWIND in args else None
         self.log_line(f"#{j.id} ▶ {'Resuming' if resumed else 'Starting'}: {j.title}", "cmd")
-        self.log_line("   " + shlex.join(["yt-dlp"] + [x for x in j.args[1:] if "@@" not in x]), "tag")
+        self.log_line("   " + shlex.join(["yt-dlp"] + [x for x in args[1:] if "@@" not in x]), "tag")
         try:
-            j.proc = osutil.popen_job(j.args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+            j.proc = osutil.popen_job(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                       encoding="utf-8", errors="replace")
         except OSError as e:
             j.status, j.error, j.phase, j.ended = "Failed", str(e), f"Couldn't start yt-dlp: {e}", time.time()
+            j.step = ""
             self.log_line(j.phase, "err")
             self.refresh_row(j)
             return
-        proc = j.proc
+        proc, began = j.proc, []
+        j.began = began
 
         def reader():
             for line in proc.stdout:
+                if line.startswith("[download] Destination:"):
+                    # Noted here because a busy window can get to the line seconds later, and resuming
+                    # a live stream after an outage depends on it.
+                    began.append(time.time())
                 self.msgs.put(("line", j, proc, line.rstrip("\r\n")))
             self.msgs.put(("exit", j, proc, proc.wait()))
 
@@ -1946,6 +1999,11 @@ class App(tk.Tk):
                 j.pct = 0.0
                 j.phase = "Saving the recording…" if j.stop_requested else "Recording live"
             return
+        if line.startswith(P_PP) and j.live and j.captured_s and not j.stop_requested and j.pl_count <= 1:
+            # ffmpeg has stopped recording, but maybe only because the connection dropped. Let this part be
+            # saved in the background and find out, so as little as possible is missed.
+            self.end_part(j, saving=True)
+            return
         if line.startswith(P_PP):
             name, _, state = line[len(P_PP):].partition(SEP)
             j.status, j.speed, j.eta = "Processing", None, None
@@ -1956,7 +2014,9 @@ class App(tk.Tk):
         if line.startswith(P_T):
             p = (line[len(P_T):].split(SEP) + [""] * 7)[:7]
             title, pl_title, idx, n, fmt, res, live = p
-            j.live, j.waiting = live == "True", False
+            j.live, j.waiting = live == "True" or bool(j.parts), False
+            if j.parts:
+                title = j.title
             if pl_title and pl_title != "NA" and n and n != "NA":
                 if not j.named:
                     j.title = pl_title
@@ -1982,7 +2042,8 @@ class App(tk.Tk):
             j.total, j.eta = int(size) * 1024, None
             j.speed = rate * 1000 / 8 * speed if rate and speed else None
             j.rec_started = j.rec_started or time.time()
-            j.captured = at.split(".")[0]
+            j.captured_s = clock_seconds(at)
+            j.captured = human_time(j.captured_s + sum(p.captured or 0 for p in j.parts if not p.discard)) if j.live else at.split(".")[0]
             j.status = "Downloading"
             if not j.stop_requested:
                 j.phase = f"{'Recording' if j.live else 'Downloading'} · {j.captured} captured"
@@ -1997,6 +2058,17 @@ class App(tk.Tk):
             j.waiting = False
             if not line.strip():
                 return
+        if (m := SKIPPED_SEGMENT.search(line)) and j.live and j.failed_seq is None and not j.stop_requested:
+            seq = int(m.group(1))
+            j.seg_fails[seq] = j.seg_fails.get(seq, 0) + 1
+            if j.seg_fails[seq] > 2:  # the connection was fine again each time, so the site has lost this piece
+                j.gap = True
+                self.add_job_log(j, "The site no longer has a piece of the stream, carrying on without it", "warn")
+            else:
+                # ffmpeg is about to carry on without this piece. Stop it there and fetch the piece again instead.
+                j.failed_seq = seq
+                self.add_job_log(j, "Connection problem. Stopping here to fetch the missing piece again.", "warn")
+                osutil.interrupt(j.proc)
         if any(e in line for e in FROM_START_ERRORS):
             j.no_from_start = True
         tag = None
@@ -2015,6 +2087,7 @@ class App(tk.Tk):
                 j.size_acc += j.total
                 j.total = None
             j.streams += 1
+            j.dest = line.split(":", 1)[1].strip()
         elif m := re.match(r"\[download\] Downloading item (\d+) of (\d+)", line):
             j.pl_index, j.pl_count = int(m.group(1)), int(m.group(2))
         elif m := re.match(r"\[download\] Downloading playlist: (.+)", line):
@@ -2038,14 +2111,13 @@ class App(tk.Tk):
                 j.args = args
                 self.launch(j)
                 return
+        if j.live and j.pl_count <= 1 and (j.captured_s or j.parts) and (j.files or not j.stop_requested or j.parts):
+            self.end_part(j)
+            return
         if j.stop_requested and j.live and j.files:
-            j.status, j.held = "Done", False
-            j.phase = "Recording stopped and saved"
-            self.log_line(f"#{j.id} ✓ Recording saved: {j.title}", "ok")
-            self.add_history(j)
-            if self.v["notify"].get():
-                self.notify("Recording saved", j.title)
-        elif j.stop_requested and not (j.live and j.error):
+            self.live_done(j)
+            return
+        if j.stop_requested and not (j.live and j.error):
             j.status, j.phase = "Paused", "Paused by you" if j.held else "Paused, resumes when you press Start"
             self.log_line(f"#{j.id} ‖ Paused: {j.title}", "warn")
         elif rc == 0:
@@ -2070,6 +2142,206 @@ class App(tk.Tk):
             self.toast(f"Failed: {j.title[:50]}\n{j.phase[:160]}", "err")
         self.refresh_row(j)
         self.schedule()
+
+    # live recordings in parts ---------------------------------------------------
+    def end_part(self, j, saving=False):
+        """A stretch of recording is over. saving=True: yt-dlp is still converting it."""
+        part = liveresume.Part("", j.start_seq, j.captured_s, (j.began or [None])[0], j.behind, j.failed_seq, j.total or 0)
+        last = j.parts[-1] if j.parts else None
+        # its very first piece failed, so all it holds comes after the gap and will be fetched again
+        part.discard = bool(last) and part.failed_seq is not None and part.failed_seq == part.start_seq
+        j.speed = j.eta = j.ended = None
+        if j.captured_s:
+            j.empty = 0
+            j.parts.append(part)
+            if saving:
+                j.detached[j.proc] = part
+            else:
+                part.path = j.files[-1] if j.files else self.recover_part(j)
+        else:
+            j.empty += 1
+            if last and part.failed_seq is not None:
+                last.failed_seq = part.failed_seq
+        dest, j.proc, j.files = j.dest, None, []
+        part.dest = dest
+        if j.stop_requested or not j.parts:
+            self.finish_live(j)
+        elif j.empty >= 5:
+            j.incomplete = "The stream is still listed as live, but nothing more could be recorded"
+            self.finish_live(j)
+        else:
+            j.step, j.status, j.tries, j.errors = "checking", "Starting", 0, 0
+            j.phase = "Checking whether the stream is still going…"
+            self.check_live(j, 3000 if j.empty else 0)
+        self.refresh_row(j)
+
+    @staticmethod
+    def recover_part(j):
+        """yt-dlp leaves a playable .part file behind when ffmpeg fails."""
+        if j.dest and os.path.isfile(j.dest + ".part"):
+            path = os.path.splitext(j.dest)[0] + ".ts"
+            try:
+                if not os.path.exists(path):
+                    os.rename(j.dest + ".part", path)
+                    return path
+            except OSError:
+                pass
+        return ""
+
+    def check_live(self, j, delay=0):
+        j.check_id += 1
+        check_id, part = j.check_id, next((p for p in reversed(j.parts) if not p.discard), j.parts[-1])
+
+        def work():
+            try:
+                res = liveresume.check(j.args, part)
+            except Exception as e:  # noqa: BLE001
+                res = {"kind": "error", "why": str(e)}
+            self.msgs.put(("live", j, check_id, res))
+
+        def start():
+            if j.step == "checking" and j.check_id == check_id:
+                threading.Thread(target=work, daemon=True).start()
+
+        self.after(delay, start)
+
+    def on_live_checked(self, j, check_id, res):
+        if j.step != "checking" or j.check_id != check_id:  # stopped meanwhile
+            return
+        kind = res["kind"]
+        if kind in ("live", "tail"):
+            j.start_seq, j.behind, j.tries = res["start_seq"], res["behind"], 0
+            if res.get("gap"):
+                j.gap = True
+            number = len(j.parts) + 1 + j.empty
+            args = liveresume.part_args(j.args, FFMPEG_QUIET, number, res.get("index"), res.get("seek"))
+            self.add_job_log(j, "The stream is still going, continuing where the recording stopped" if kind == "live"
+                             else "The stream has ended, fetching the part that was missed", "info")
+            self.launch(j, args)
+        elif kind == "ended":
+            self.finish_live(j)
+        elif kind == "waiting" and j.tries >= 360:  # half an hour
+            j.incomplete = "The stream is still listed as live, but has had no new video for half an hour"
+            self.finish_live(j)
+        elif kind == "error" and j.errors >= 4:
+            self.add_job_log(j, res["why"], "warn")
+            j.incomplete = "The site stopped answering, so the end may be missing"
+            self.finish_live(j)
+        else:
+            j.tries += 1
+            j.errors += kind == "error"
+            wait = 5 if kind == "waiting" or j.tries <= 24 else 30
+            if kind == "waiting":
+                j.phase = "Waiting for the stream to continue…"
+            else:
+                j.phase = f"Connection lost. What you have is safe. Trying again every {wait} seconds…"
+                if j.tries == 1:
+                    self.add_job_log(j, f"Waiting for the connection to come back ({res['why']})", "warn")
+            self.check_live(j, wait * 1000)
+        self.refresh_row(j)
+
+    def on_detached_line(self, j, proc, line):
+        if line.startswith(P_F):
+            j.detached[proc].path = line[len(P_F):]
+            self.add_job_log(j, f"Saved: {j.detached[proc].path}", "ok")
+        elif line.startswith("ERROR"):
+            self.add_job_log(j, line, "err")
+
+    def on_detached_exit(self, j, proc):
+        part = j.detached.pop(proc)
+        if not part.path and os.path.isfile(part.dest):  # converting failed, but the original is still there
+            part.path = part.dest
+        if j.step == "saving":
+            self.finish_live(j)
+
+    def finish_live(self, j):
+        """Nothing more to record: wait for parts still being saved, then join them."""
+        j.live, j.status, j.speed, j.eta = True, "Processing", None, None
+        if j.detached:
+            j.step, j.phase = "saving", "Saving the recording…"
+            self.refresh_row(j)
+            return
+        for p in j.parts:
+            if p.discard and p.path:
+                try:
+                    os.remove(p.path)
+                except OSError:
+                    pass
+        j.parts = [p for p in j.parts if not p.discard]
+        parts = [p for p in j.parts if p.path and os.path.exists(p.path)]
+        paths = [p.path for p in parts]
+        if len(paths) < len(j.parts):
+            j.incomplete = j.incomplete or "One part of the recording couldn't be saved"
+        if len(paths) < 2:
+            self.on_joined(j, paths, "")
+            return
+        j.step, j.phase = "joining", f"Joining {len(paths)} parts into one file…"
+        self.add_job_log(j, j.phase, "info")
+        self.refresh_row(j)
+
+        def work():
+            files, err = liveresume.join(paths, [p.keep for p in parts], lambda proc: setattr(j, "join_proc", proc))
+            self.msgs.put(("joined", j, files, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_joined(self, j, files, err):
+        j.step, j.join_proc, j.files, j.ended = "", None, files, time.time()
+        if err:
+            self.add_job_log(j, f"Couldn't join the parts, so they stay separate files: {err}", "warn")
+        if files:
+            self.live_done(j, f"{len(files)} separate parts" if len(files) > 1 else "")
+        else:
+            j.status = "Failed"
+            j.phase = j.error or "The recording couldn't be saved. See the Log tab."
+            self.log_line(f"#{j.id} ✕ Failed: {j.title}: {j.phase}", "err")
+            self.toast(f"Failed: {j.title[:50]}\n{j.phase[:160]}", "err")
+            self.refresh_row(j)
+            self.schedule()
+
+    def live_done(self, j, extra=""):
+        stopped = j.stop_requested
+        j.status, j.held, j.pct = "Partial" if j.incomplete else "Done", False, 100.0
+        j.ended = j.ended or time.time()
+        notes = ["Recording stopped and saved" if stopped else "The stream ended, recording saved", extra,
+                 j.incomplete, "A piece is missing where the site no longer had it" if j.gap else ""]
+        j.phase = " · ".join(n for n in notes if n)
+        self.log_line(f"#{j.id} ✓ {j.phase}: {j.title}", "warn" if j.incomplete or j.gap else "ok")
+        if j.history_entry in self.history:
+            self.history.remove(j.history_entry)
+        self.add_history(j)
+        if self.v["notify"].get():
+            self.notify("Recording saved", j.title)
+        self.refresh_row(j)
+        self.schedule()
+
+    @staticmethod
+    def can_continue(h):
+        """Whether a finished download is a live recording that could be carried on."""
+        files = h.get("files") or []
+        return bool(files and h.get("args") and all(os.path.exists(f) for f in files)
+                    and (h.get("live") or FFMPEG_REWIND in h["args"]))
+
+    def continue_live(self, h):
+        files = h["files"]
+        if any(j.active and j.url == h["url"] for j in self.jobs):
+            self.toast("This stream is already being recorded.", "warn")
+            return
+        j = Job(h["url"], h["args"], h.get("format", ""), h.get("title"), os.path.dirname(files[0]))
+        # recordings from before this was remembered: started at the beginning, length read from the file
+        state = h.get("live") or {"start_seq": 0}
+        j.parts = [liveresume.Part(f, captured=0) for f in files[:-1]] + [liveresume.Part(files[-1], **state)]
+        for p in j.parts:
+            p.size = os.path.getsize(p.path)
+        j.history_entry, j.live, j.started = h, True, time.time()
+        j.step, j.status, j.phase = "checking", "Starting", "Checking whether the stream is still going…"
+        self.jobs.append(j)
+        j.iid = self.tree.insert("", "end", values=self.row(j), tags=(j.status,))
+        self.log_line(f"#{j.id} ▶ Continuing the recording: {j.title}", "cmd")
+        if not self.running:
+            self.running, self.run_started = True, time.time()
+        self.nb.select(self.tab_queue)
+        self.check_live(j)
 
     def add_job_log(self, j, line, tag=None):
         j.log.append((line, tag))
@@ -2110,6 +2382,10 @@ class App(tk.Tk):
             m.add_command(label="Stop and save" if all(j.live for j in sel) else "Pause", command=lambda: [self.stop_job(j, hold=True) for j in sel])
         if any(j.status == "Paused" for j in sel):
             m.add_command(label="Resume", command=lambda: self.resume_jobs(sel))
+        entry = next((h for h in self.history if one and not one.active and one.files
+                      and h.get("files") == one.files and self.can_continue(h)), None)
+        if entry:
+            m.add_command(label="Continue recording", command=lambda: self.continue_live(entry))
         if any(j.status in ("Failed", "Partial", "Done") for j in sel):
             m.add_command(label="Download again", command=lambda: self.retry(sel))
         m.add_command(label="Move to top", command=lambda: self.move_top(sel))
@@ -2271,7 +2547,7 @@ class App(tk.Tk):
         size = sum(os.path.getsize(f) for f in files)
         self.history.insert(0, {"date": datetime.now().isoformat(timespec="seconds"), "title": j.title,
                                 "url": j.url, "files": files, "size": size, "format": j.summary,
-                                "args": j.args})
+                                "args": j.args, **({"live": j.parts[-1].state()} if j.parts else {})})
         del self.history[500:]
         self.save_json(HISTORY_FILE, self.history)
         self.refresh_history()
@@ -2310,6 +2586,13 @@ class App(tk.Tk):
         sel = self.history_sel()
         if sel:
             self.add_urls([h["url"] for h in sel])
+
+    def history_continue(self):
+        sel = [h for h in self.history_sel() if self.can_continue(h)]
+        if sel:
+            self.continue_live(sel[0])
+        else:
+            self.toast("Select a live recording whose file is still there.", "info")
 
     def history_remove(self):
         ids = {int(i) for i in self.htree.selection()}
@@ -2580,10 +2863,18 @@ class App(tk.Tk):
                     if j.proc is proc:
                         self.handle_line(j, line)
                         dirty.add(j)
+                    elif proc in j.detached:
+                        self.on_detached_line(j, proc, line)
                 elif kind == "exit":
                     _, j, proc, rc = msg
                     if j.proc is proc:
                         self.on_exit(j, rc)
+                    elif proc in j.detached:
+                        self.on_detached_exit(j, proc)
+                elif kind == "live":
+                    self.on_live_checked(*msg[1:])
+                elif kind == "joined":
+                    self.on_joined(*msg[1:])
                 elif kind == "info":
                     self.on_info(*msg[1:])
                 elif kind == "thumb":
